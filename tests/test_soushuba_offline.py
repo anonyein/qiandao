@@ -57,6 +57,7 @@ class SouShuBaOfflineTests(unittest.TestCase):
             discover_forum_url('example.invalid'),
             'https://example.invalid/forum.php',
         )
+        self.assertEqual(get.call_args_list[0].args[0], 'http://example.invalid')
 
     @patch('soushuba.requests.get')
     def test_accepts_direct_forum_redirect(self, get):
@@ -64,6 +65,25 @@ class SouShuBaOfflineTests(unittest.TestCase):
             url='https://forum.example.invalid/forum.php',
             text='<html></html>',
         )
+
+        self.assertEqual(
+            discover_forum_url('example.invalid'),
+            'https://forum.example.invalid/forum.php',
+        )
+
+    @patch('soushuba.requests.get')
+    def test_parses_refresh_from_403_response(self, get):
+        blocked = Mock(
+            status_code=403,
+            url='http://example.invalid/',
+            text='<meta http-equiv="refresh" content="0; url=https://forum.example.invalid/forum.php">',
+        )
+        forum = Mock(
+            status_code=200,
+            url='https://forum.example.invalid/forum.php',
+            text='<html></html>',
+        )
+        get.side_effect = (blocked, forum)
 
         self.assertEqual(
             discover_forum_url('example.invalid'),

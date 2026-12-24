@@ -91,11 +91,10 @@ def get_url(url: str):
 
 def discover_forum_url(hostname: str, max_hops: int = 5):
     """跟随入口页，直到找到论坛链接或直接进入论坛。"""
-    current_url = hostname if '://' in hostname else f'https://{hostname}'
+    current_url = hostname if '://' in hostname else f'http://{hostname}'
     for _ in range(max_hops):
         try:
             response = requests.get(current_url, verify=False, timeout=10)
-            response.raise_for_status()
         except requests.RequestException as e:
             logger.warning(f"Failed to discover forum URL from {current_url}: {e}")
             return None
@@ -307,6 +306,7 @@ class SouShuBaClient:
                 logger.exception(f"Post {x+1} exception: {e}")
             
 if __name__ == '__main__':
+    stage = 'configuration'
     try:
         # 从环境变量获取配置
         base_host = os.environ.get('SOUSHUBA_HOSTNAME', 'www.soushu2035.com')
@@ -315,6 +315,7 @@ if __name__ == '__main__':
 
         logger.info(f"Starting with base host: {base_host}")
 
+        stage = 'forum discovery'
         target_url = discover_forum_url(base_host)
         if not target_url:
             raise ValueError("Failed to discover forum URL")
@@ -329,11 +330,16 @@ if __name__ == '__main__':
         client = SouShuBaClient(parsed_host, username, password)
 
         # 执行登录、发动态、查询积分
+        stage = 'login'
         client.login()
+        stage = 'posting'
         client.space()
+        stage = 'credit lookup'
         credit = client.credit()
         logger.info(f'{client.username} have {credit} coins!')
 
     except Exception as e:
         logger.exception("Script terminated with error")
+        if os.environ.get('GITHUB_ACTIONS') == 'true':
+            print(f"::error title=Soushuba {stage} failed::{type(e).__name__}")
         sys.exit(1)
