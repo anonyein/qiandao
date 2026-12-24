@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import Mock, patch
 
-from soushuba import SouShuBaClient, get_refresh_url, get_url
+from soushuba import SouShuBaClient, discover_forum_url, get_refresh_url, get_url
 
 
 class SouShuBaOfflineTests(unittest.TestCase):
@@ -36,3 +36,36 @@ class SouShuBaOfflineTests(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             client.login()
+
+    @patch('soushuba.requests.get')
+    def test_discovers_forum_after_variable_refresh_hops(self, get):
+        first = Mock(
+            url='https://example.invalid/',
+            text='<meta http-equiv="refresh" content="0; url=/gateway">',
+        )
+        second = Mock(
+            url='https://example.invalid/gateway',
+            text='<meta http-equiv="refresh" content="0; url=/landing">',
+        )
+        third = Mock(
+            url='https://example.invalid/landing',
+            text='<a href="/forum.php">搜书吧</a>',
+        )
+        get.side_effect = (first, second, third)
+
+        self.assertEqual(
+            discover_forum_url('example.invalid'),
+            'https://example.invalid/forum.php',
+        )
+
+    @patch('soushuba.requests.get')
+    def test_accepts_direct_forum_redirect(self, get):
+        get.return_value = Mock(
+            url='https://forum.example.invalid/forum.php',
+            text='<html></html>',
+        )
+
+        self.assertEqual(
+            discover_forum_url('example.invalid'),
+            'https://forum.example.invalid/forum.php',
+        )

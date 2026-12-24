@@ -89,6 +89,50 @@ def get_url(url: str):
         return None
 
 
+def discover_forum_url(hostname: str, max_hops: int = 5):
+    """跟随入口页，直到找到论坛链接或直接进入论坛。"""
+    current_url = hostname if '://' in hostname else f'https://{hostname}'
+    for _ in range(max_hops):
+        try:
+            response = requests.get(current_url, verify=False, timeout=10)
+            response.raise_for_status()
+        except requests.RequestException as e:
+            logger.warning(f"Failed to discover forum URL from {current_url}: {e}")
+            return None
+
+        final_url = response.url or current_url
+        soup = BeautifulSoup(response.text, 'html.parser')
+        forum_link = next(
+            (link.get('href') for link in soup.find_all('a', href=True)
+             if link.get_text(strip=True) == '搜书吧'),
+            None,
+        )
+        if forum_link:
+            return urljoin(final_url, forum_link)
+
+        if 'forum.php' in urlparse(final_url).path or soup.find(id='discuz_tips'):
+            return final_url
+
+        refresh = next(
+            (tag.get('content', '') for tag in soup.find_all('meta')
+             if str(tag.get('http-equiv', '')).lower() == 'refresh'),
+            '',
+        )
+        match = re.search(r'url\s*=\s*[\'"]?([^\'";]+)', refresh, re.IGNORECASE)
+        if not match:
+            logger.warning(f"No forum link or redirect found at {final_url}")
+            return None
+
+        next_url = urljoin(final_url, match.group(1).strip())
+        if next_url == current_url:
+            logger.warning(f"Redirect loop detected at {current_url}")
+            return None
+        current_url = next_url
+
+    logger.warning(f"Forum URL discovery exceeded {max_hops} hops")
+    return None
+
+
 class SouShuBaClient:
     """
     搜书吧客户端，处理登录、发动态、查询积分
@@ -271,22 +315,9 @@ if __name__ == '__main__':
 
         logger.info(f"Starting with base host: {base_host}")
 
-        # 第一步：获取初始重定向 URL
-        redirect_url = get_refresh_url('http://' + base_host)
-        if not redirect_url:
-            raise ValueError("Failed to get first redirect URL")
-
-        time.sleep(2)
-
-        # 第二步：从第一次重定向结果中获取下一个重定向 URL
-        redirect_url2 = get_refresh_url(redirect_url)
-        if not redirect_url2:
-            raise ValueError("Failed to get second redirect URL")
-
-        # 第三步：从页面中提取真正的论坛入口链接
-        target_url = get_url(redirect_url2)
+        target_url = discover_forum_url(base_host)
         if not target_url:
-            raise ValueError("Failed to extract target URL from redirect")
+            raise ValueError("Failed to discover forum URL")
 
         logger.info(f'Target URL: {target_url}')
 
