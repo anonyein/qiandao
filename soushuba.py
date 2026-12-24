@@ -132,6 +132,22 @@ def discover_forum_url(hostname: str, max_hops: int = 5):
     return None
 
 
+def resolve_forum_url(hostname: str):
+    """优先把配置值作为论坛主机，失败后再尝试导航入口发现。"""
+    configured_url = hostname if '://' in hostname else f'https://{hostname}'
+    login_url = urljoin(configured_url.rstrip('/') + '/', 'member.php?mod=logging&action=login')
+    try:
+        response = requests.get(login_url, verify=False, timeout=10)
+        if response.status_code < 500:
+            soup = BeautifulSoup(response.text, 'html.parser')
+            if soup.find('input', attrs={'name': 'formhash'}):
+                return configured_url
+    except requests.RequestException:
+        pass
+
+    return discover_forum_url(hostname)
+
+
 class SouShuBaClient:
     """
     搜书吧客户端，处理登录、发动态、查询积分
@@ -316,7 +332,7 @@ if __name__ == '__main__':
         logger.info(f"Starting with base host: {base_host}")
 
         stage = 'forum discovery'
-        target_url = discover_forum_url(base_host)
+        target_url = resolve_forum_url(base_host)
         if not target_url:
             raise ValueError("Failed to discover forum URL")
 

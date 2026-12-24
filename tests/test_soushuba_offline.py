@@ -1,7 +1,13 @@
 import unittest
 from unittest.mock import Mock, patch
 
-from soushuba import SouShuBaClient, discover_forum_url, get_refresh_url, get_url
+from soushuba import (
+    SouShuBaClient,
+    discover_forum_url,
+    get_refresh_url,
+    get_url,
+    resolve_forum_url,
+)
 
 
 class SouShuBaOfflineTests(unittest.TestCase):
@@ -89,3 +95,13 @@ class SouShuBaOfflineTests(unittest.TestCase):
             discover_forum_url('example.invalid'),
             'https://forum.example.invalid/forum.php',
         )
+
+    @patch('soushuba.requests.get')
+    def test_accepts_configured_discuz_host_directly(self, get):
+        get.return_value = Mock(
+            status_code=200,
+            text='<input name="formhash" value="abc123">',
+        )
+
+        self.assertEqual(resolve_forum_url('forum.example.invalid'), 'https://forum.example.invalid')
+        self.assertIn('/member.php?', get.call_args.args[0])
