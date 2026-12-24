@@ -325,9 +325,17 @@ if __name__ == '__main__':
     stage = 'configuration'
     try:
         # 从环境变量获取配置
-        base_host = os.environ.get('SOUSHUBA_HOSTNAME', 'www.soushu2035.com')
-        username = os.environ.get('SOUSHUBA_USERNAME', 'USERNAME')
-        password = os.environ.get('SOUSHUBA_PASSWORD', 'PASSWORD')
+        base_host = os.environ.get('SOUSHUBA_HOSTNAME', '').strip()
+        username = os.environ.get('SOUSHUBA_USERNAME', '').strip()
+        password = os.environ.get('SOUSHUBA_PASSWORD', '')
+        required = {
+            'SOUSHUBA_HOSTNAME': base_host,
+            'SOUSHUBA_USERNAME': username,
+            'SOUSHUBA_PASSWORD': password,
+        }
+        missing = [name for name, value in required.items() if not value]
+        if missing:
+            raise ValueError(f"Missing required configuration: {', '.join(missing)}")
 
         logger.info(f"Starting with base host: {base_host}")
 
@@ -357,5 +365,6 @@ if __name__ == '__main__':
     except Exception as e:
         logger.exception("Script terminated with error")
         if os.environ.get('GITHUB_ACTIONS') == 'true':
-            print(f"::error title=Soushuba {stage} failed::{type(e).__name__}")
+            detail = str(e) if stage == 'configuration' else type(e).__name__
+            print(f"::error title=Soushuba {stage} failed::{detail}")
         sys.exit(1)

@@ -1,4 +1,6 @@
 import unittest
+import os
+import runpy
 from unittest.mock import Mock, patch
 
 from soushuba import (
@@ -105,3 +107,9 @@ class SouShuBaOfflineTests(unittest.TestCase):
 
         self.assertEqual(resolve_forum_url('forum.example.invalid'), 'https://forum.example.invalid')
         self.assertIn('/member.php?', get.call_args.args[0])
+
+    @patch.dict(os.environ, {'GITHUB_ACTIONS': 'true'}, clear=True)
+    def test_missing_action_configuration_exits_before_network(self):
+        with patch('soushuba.requests.get') as get, self.assertRaises(SystemExit):
+            runpy.run_module('soushuba', run_name='__main__')
+        get.assert_not_called()
