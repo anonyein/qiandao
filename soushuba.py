@@ -5,6 +5,8 @@
 - 修复正则匹配无结果导致的 AttributeError
 - 增加健壮性检查与调试日志
 """
+from __future__ import annotations
+
 import os
 import re
 import sys
@@ -12,7 +14,7 @@ import time
 import logging
 import xml.etree.ElementTree as ET
 from copy import copy
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import requests
 import urllib3
@@ -43,11 +45,15 @@ def get_refresh_url(url: str):
         response = requests.get(url, verify=False, timeout=10)
         # 即使状态码不是 200，也尝试解析（有些页面会返回 403 但包含 meta 刷新）
         soup = BeautifulSoup(response.text, 'html.parser')
-        meta_tags = soup.find_all('meta', {'http-equiv': 'refresh'})
+        meta_tags = [
+            tag for tag in soup.find_all('meta')
+            if str(tag.get('http-equiv', '')).lower() == 'refresh'
+        ]
         if meta_tags:
             content = meta_tags[0].get('content', '')
-            if 'url=' in content:
-                redirect_url = content.split('url=')[1].strip()
+            match = re.search(r'url\s*=\s*[\'"]?([^\'";]+)', content, re.IGNORECASE)
+            if match:
+                redirect_url = urljoin(response.url or url, match.group(1).strip())
                 logger.info(f"Redirecting to: {redirect_url}")
                 return redirect_url
             else:
@@ -70,11 +76,12 @@ def get_url(url: str):
         return None
     try:
         resp = requests.get(url, verify=False, timeout=10)
+        resp.raise_for_status()
         soup = BeautifulSoup(resp.content, 'html.parser')
         links = soup.find_all('a', href=True)
         for link in links:
             if link.text.strip() == "搜书吧":
-                return link['href']
+                return urljoin(resp.url or url, link['href'])
         logger.warning("No link with text '搜书吧' found.")
         return None
     except Exception as e:
@@ -116,22 +123,18 @@ class SouShuBaClient:
                     verify=False, timeout=10
                 )
                 resp.encoding = 'utf-8'
-                rst = resp.text
-    
-                # 安全提取 loginhash
-                match = re.search(r'<div id="main_messaqge_(.+?)">', rst)
-                if not match:
+                soup = BeautifulSoup(resp.text, 'html.parser')
+
+                message = soup.find(id=re.compile(r'^main_messaqge_'))
+                if not message:
                     raise ValueError("loginhash not found in page")
-                loginhash = match.group(1)
-    
-                # 安全提取 formhash
-                match = re.search(r'<input type="hidden" name="formhash" value="(.+?)" />', rst)
-                if not match:
+                loginhash = message.get('id', '')[len('main_messaqge_'):]
+
+                formhash_input = soup.find('input', attrs={'name': 'formhash'})
+                if not formhash_input or not formhash_input.get('value'):
                     raise ValueError("formhash not found in page")
-                formhash = match.group(1)
-    
-                return loginhash, formhash
-    
+                return loginhash, formhash_input['value']
+
             except Exception as e:
                 last_exception = e
                 logger.warning(f"login_form_hash attempt {attempt+1} failed: {e}")
@@ -161,7 +164,8 @@ class SouShuBaClient:
 
         resp = self.session.post(login_url, proxies=self.proxies, data=payload,
                                  headers=headers, verify=False, timeout=10)
-        if resp.status_code == 200 and '欢迎您回来' in resp.text or 'succeed' in resp.text.lower():
+        if resp.status_code == 200 and (
+                '欢迎您回来' in resp.text or 'succeed' in resp.text.lower()):
             logger.info(f'Welcome {self.username}!')
         else:
             logger.error(f"Login failed, status: {resp.status_code}, response snippet: {resp.text[:200]}")
@@ -198,12 +202,13 @@ class SouShuBaClient:
             logger.exception("Failed to fetch space page")
             raise
 
-        match = re.search(r'<input type="hidden" name="formhash" value="(.+?)" />', rst)
-        if not match:
+        soup = BeautifulSoup(rst, 'html.parser')
+        formhash_input = soup.find('input', attrs={'name': 'formhash'})
+        if not formhash_input or not formhash_input.get('value'):
             logger.error("Could not find formhash in space page")
             logger.debug(f"Response snippet: {rst[:500]}")
             raise ValueError("Space page structure changed or blocked (formhash missing).")
-        return match.group(1)
+        return formhash_input['value']
 
     def space(self):
         """发布 5 条空间动态，间隔 120 秒（带掉线自动重连）"""
